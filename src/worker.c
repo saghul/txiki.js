@@ -95,6 +95,7 @@ typedef struct {
     /* Borrowed from the parent runtime; valid until the worker posts sem. */
     const char *cookie_jar_path;
     const char *ca_bundle_path;
+    char **preloads;
     TJSMailbox *rx; /* worker's receive side */
     TJSMailbox *tx; /* worker's send side */
     uv_sem_t *sem;
@@ -175,6 +176,39 @@ error:;
     return JS_UNDEFINED;
 }
 
+static JSValue worker_eval_after_preloads(JSContext *ctx,
+                                          JSValue this_val,
+                                          int argc,
+                                          JSValue *argv,
+                                          int magic,
+                                          JSValue *data) {
+    return worker_eval(ctx, 2, data);
+}
+
+/* A preload may use top-level await, so the entry module is evaluated from
+ * workerRunPreloads once every preload has finished. If one fails, the rejection
+ * goes unhandled, reaches the parent as Worker.onerror and the entry never runs. */
+static JSValue worker_preload_and_eval(JSContext *ctx, int argc, JSValue *argv) {
+    TJSRuntime *qrt = TJS_GetRuntime(ctx);
+    CHECK_NOT_NULL(qrt);
+
+    JSValue preloads = JS_NewArray(ctx);
+    for (uint32_t i = 0; qrt->preloads[i]; i++) {
+        JS_SetPropertyUint32(ctx, preloads, i, JS_NewString(ctx, qrt->preloads[i]));
+    }
+
+    JSValue args[2] = { preloads, JS_NewCFunctionData(ctx, worker_eval_after_preloads, 0, 0, 2, argv) };
+    JSValue run = JS_GetPropertyStr(ctx, qrt->builtins.internal_core, "workerRunPreloads");
+    JSValue ret = JS_Call(ctx, run, JS_UNDEFINED, 2, args);
+
+    JS_FreeValue(ctx, ret);
+    JS_FreeValue(ctx, run);
+    JS_FreeValue(ctx, args[1]);
+    JS_FreeValue(ctx, args[0]);
+
+    return JS_UNDEFINED;
+}
+
 /* This is what the worker runs */
 static void worker_entry(void *arg) {
     worker_data_t *wd = arg;
@@ -193,6 +227,20 @@ static void worker_entry(void *arg) {
         CHECK_NOT_NULL(wrt->lws.ca_bundle_path);
     }
 
+    /* Inherit the parent's preloads, also for any Worker this one starts. */
+    if (wd->preloads) {
+        size_t count = 0;
+        while (wd->preloads[count]) {
+            count++;
+        }
+        wrt->preloads = js_mallocz(ctx, (count + 1) * sizeof(char *));
+        CHECK_NOT_NULL(wrt->preloads);
+        for (size_t i = 0; i < count; i++) {
+            wrt->preloads[i] = js_strdup(ctx, wd->preloads[i]);
+            CHECK_NOT_NULL(wrt->preloads[i]);
+        }
+    }
+
     /* Wrap the worker's side of the channel and expose it to the bootstrap. */
     JSValue message_pipe = tjs__channel_port_new(ctx, wd->rx, wd->tx);
     CHECK_EQ(JS_IsException(message_pipe), 0);
@@ -206,7 +254,7 @@ static void worker_entry(void *arg) {
     JSValue source = wd->source ? JS_NewString(ctx, wd->source) : JS_UNDEFINED;
     JSValue args[2] = { specifier, source };
 
-    CHECK_EQ(JS_EnqueueJob(ctx, worker_eval, 2, (JSValue *) &args), 0);
+    CHECK_EQ(JS_EnqueueJob(ctx, wrt->preloads ? worker_preload_and_eval : worker_eval, 2, (JSValue *) &args), 0);
 
     JS_FreeValue(ctx, source);
     JS_FreeValue(ctx, specifier);
@@ -395,6 +443,7 @@ static JSValue tjs_worker_constructor(JSContext *ctx, JSValue new_target, int ar
                                   .source = source,
                                   .cookie_jar_path = qrt->lws.cookie_jar_path,
                                   .ca_bundle_path = qrt->lws.ca_bundle_path,
+                                  .preloads = qrt->preloads,
                                   .sem = &sem,
                                   .wrt = NULL,
                                   .exit_async = &w->exit_async };
