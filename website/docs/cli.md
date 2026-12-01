@@ -25,6 +25,13 @@ These options apply before the subcommand:
 | `--stack-size SIZE` | Maximum JavaScript stack size, in bytes (default: 1024 KB) |
 | `--wasm-stack-size SIZE` | WebAssembly stack size, in bytes (default: 512 KB) |
 | `--tls-ca FILE` | Path to a custom CA bundle PEM file (overrides the embedded Mozilla bundle) |
+| `--preload FILE` | Load a module before the program (`run`, `eval`, `serve`, the REPL or stdin), and in every Worker before its script. Can be repeated; the modules load in the given order, each one finishing (including top-level `await`) before the next |
+
+For example, to make a polyfill available to code you can't or don't want to change:
+
+```bash
+tjs --preload ./buffer-shim.js run app.js
+```
 
 ## Subcommands
 
