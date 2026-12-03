@@ -43,6 +43,8 @@ typedef struct {
     JSContext *ctx;
     JSValue callbacks[WS_CALLBACK_MAX];
     struct lws *wsi;
+    bool established;
+    bool closing;
     TBuf recv_buf;
     bool recv_is_binary;
     struct list_head pending_writes;
@@ -179,6 +181,9 @@ static int tjs_lws_callback(struct lws *wsi, enum lws_callback_reasons reason, v
         }
 
         case LWS_CALLBACK_CLIENT_FILTER_PRE_ESTABLISH: {
+            if (w->closing) {
+                return -1;
+            }
             /* Capture negotiated protocol and extensions while headers are still available.
              * lws releases the header table before CLIENT_ESTABLISHED fires. */
             if (lws_hdr_copy(wsi, w->protocol, sizeof(w->protocol), WSI_TOKEN_PROTOCOL) <= 0) {
@@ -191,6 +196,10 @@ static int tjs_lws_callback(struct lws *wsi, enum lws_callback_reasons reason, v
         }
 
         case LWS_CALLBACK_CLIENT_ESTABLISHED: {
+            if (w->closing) {
+                return -1;
+            }
+            w->established = true;
             JSValue v = JS_NewString(w->ctx, w->protocol);
             maybe_call_callback(w, WS_CALLBACK_OPEN, 1, &v);
             break;
@@ -275,6 +284,7 @@ static int tjs_lws_callback(struct lws *wsi, enum lws_callback_reasons reason, v
 
         case LWS_CALLBACK_CLIENT_CLOSED: {
             w->wsi = NULL;
+            w->established = false;
 
             JSContext *ctx = w->ctx;
 
@@ -296,6 +306,7 @@ static int tjs_lws_callback(struct lws *wsi, enum lws_callback_reasons reason, v
 
         case LWS_CALLBACK_CLIENT_CONNECTION_ERROR: {
             w->wsi = NULL;
+            w->established = false;
 
             JSContext *ctx = w->ctx;
 
@@ -526,26 +537,35 @@ static JSValue tjs_ws_close(JSContext *ctx, JSValue this_val, int argc, JSValue 
     JS_ToInt32(ctx, &code, argv[0]);
     size_t len;
     const char *reason = JS_ToCStringLen(ctx, &len, argv[1]);
-
-    /* Store the close info for use in CLIENT_CLOSED callback. */
-    w->close_code = (uint16_t) code;
-    if (len > 0) {
-        memcpy(w->close_reason, reason, len);
-        w->close_reason[len] = '\0';
+    if (!reason) {
+        return JS_EXCEPTION;
     }
 
+    w->closing = true;
+
+    /* Schedule the wsi for closure. Established connections send a close frame
+     * on the next writable callback; pending handshakes are aborted directly. */
     if (w->wsi) {
-        lws_close_reason(w->wsi, (enum lws_close_status) code, (unsigned char *) reason, len);
+        if (w->established) {
+            /* Store the close info for use in CLIENT_CLOSED callback. */
+            w->close_code = (uint16_t) code;
+            size_t copy_len = len < sizeof(w->close_reason) ? len : sizeof(w->close_reason) - 1;
+            if (copy_len > 0) {
+                memcpy(w->close_reason, reason, copy_len);
+            }
+            w->close_reason[copy_len] = '\0';
+
+            /* A connection can be closed while the HTTP upgrade is still pending.
+             * lws_close_reason only accepts established WebSocket sessions. */
+            lws_close_reason(w->wsi, (enum lws_close_status) code, (unsigned char *) reason, len);
+            lws_set_timeout(w->wsi, PENDING_TIMEOUT_USER_OK, 1);
+            lws_callback_on_writable(w->wsi);
+        } else {
+            lws_set_timeout(w->wsi, PENDING_TIMEOUT_USER_OK, LWS_TO_KILL_ASYNC);
+        }
     }
 
     JS_FreeCString(ctx, reason);
-
-    /* Schedule the wsi for closure. lws will send the close frame
-     * and close the connection in the next service loop. */
-    if (w->wsi) {
-        lws_set_timeout(w->wsi, PENDING_TIMEOUT_USER_OK, 1);
-        lws_callback_on_writable(w->wsi);
-    }
 
     return JS_UNDEFINED;
 }

@@ -228,7 +228,7 @@ class WebSocket extends EventTarget {
             throw new RangeError('Invalid code value');
         }
 
-        if (reason.length > 123) {
+        if (new TextEncoder().encode(reason).length > 123) {
             throw new SyntaxError('Invalid reason value');
         }
 
