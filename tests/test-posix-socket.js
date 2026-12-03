@@ -58,6 +58,9 @@ function testUdpSock(){
 	const sock = new PosixSocket(PosixSocket.defines.AF_INET, PosixSocket.defines.SOCK_DGRAM, 0);
 	const { port, sockaddr: sockaddr_bind } = bindRandomPort(sock, '0.0.0.0');
 	assert.eq(sockaddr_bind, expectedSockaddrIn('0.0.0.0', port));
+	const info = sock.info;
+	assert.eq(info.socket.type, PosixSocket.defines.SOCK_DGRAM);
+	assert.eq(info.socket.domain, PosixSocket.defines.AF_INET);
 	const sockaddr_rem = PosixSocket.createSockaddrIn('127.0.0.1', port)
 	const sendbuf = (new TextEncoder).encode('Hello, world!');
 	const sendsz = sock.sendmsg(sockaddr_rem, undefined, 0, sendbuf);

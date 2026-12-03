@@ -5,8 +5,11 @@
 #include <unistd.h>
 
 #ifdef __APPLE__
+#include <TargetConditionals.h>
+#if !TARGET_OS_IPHONE
 #include <libproc.h>
 #include <sys/proc_info.h>
+#endif
 #endif
 
 #define TJS_SOCK_CLASS_NAME "PosixSocket"
@@ -278,7 +281,27 @@ static JSValue tjs_sock_get_info(JSContext *ctx, JSValue this_val) {
     JSValue socket_info = JS_NewObject(ctx);
 
     int cnt = 0;
-#ifdef __APPLE__
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+    int val;
+    socklen_t len = sizeof(val);
+    if (getsockopt(s->sock, SOL_SOCKET, SO_TYPE, &val, &len) == 0) {
+        JS_SetPropertyStr(ctx, socket_info, "type", JS_NewInt32(ctx, val));
+        cnt++;
+    }
+    struct sockaddr_storage ss;
+    socklen_t ss_len = sizeof(ss);
+    if (getsockname(s->sock, (struct sockaddr *) &ss, &ss_len) == 0 && ss.ss_family != AF_UNSPEC) {
+        JS_SetPropertyStr(ctx, socket_info, "domain", JS_NewInt32(ctx, ss.ss_family));
+        cnt++;
+    }
+#ifdef SO_PROTOTYPE
+    len = sizeof(val);
+    if (getsockopt(s->sock, SOL_SOCKET, SO_PROTOTYPE, &val, &len) == 0) {
+        JS_SetPropertyStr(ctx, socket_info, "protocol", JS_NewInt32(ctx, val));
+        cnt++;
+    }
+#endif
+#elif defined(__APPLE__)
     struct socket_fdinfo sock_fd_info;
     int rc = proc_pidfdinfo(getpid(), s->sock, PROC_PIDFDSOCKETINFO, &sock_fd_info, sizeof sock_fd_info);
     if (rc > 0) {
@@ -287,6 +310,8 @@ static JSValue tjs_sock_get_info(JSContext *ctx, JSValue this_val) {
         JS_SetPropertyStr(ctx, socket_info, "protocol", JS_NewInt32(ctx, sock_fd_info.psi.soi_protocol));
         cnt++;
     } else {
+        JS_FreeValue(ctx, info);
+        JS_FreeValue(ctx, socket_info);
         return JS_ThrowPlainError(ctx, "proc_pidfdinfo: %s", strerror(errno));
     }
 #else
@@ -308,6 +333,8 @@ static JSValue tjs_sock_get_info(JSContext *ctx, JSValue this_val) {
 
     if (cnt > 0) {
         JS_SetPropertyStr(ctx, info, "socket", socket_info);
+    } else {
+        JS_FreeValue(ctx, socket_info);
     }
 
     return info;
