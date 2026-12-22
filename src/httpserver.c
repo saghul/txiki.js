@@ -86,9 +86,9 @@ typedef struct TJSHttpRequest {
     char remote_addr[64];
     TJSHttpVersion http_version; /* wire protocol the request arrived over */
     bool body_complete;
-    bool dispatched; /* JS handler has been invoked for this request */
+    bool dispatched;       /* JS handler has been invoked for this request */
     bool request_received; /* tjs_http_request_received() has run for this request */
-    bool chunked;    /* body is streamed to JS (h1 chunked, or h2 without Content-Length) */
+    bool chunked;          /* body is streamed to JS (h1 chunked, or h2 without Content-Length) */
 
     /* Response state. */
     bool responded;
@@ -558,8 +558,9 @@ static void tjs_http_request_received(TJSHttpRequest *req) {
 
     /* Once per request: an h2 empty-body request raises both the no-body
      * HTTP step and BODY_COMPLETION (empty-body-completion-any-method
-     * patch), and marking the stream immortal twice would never be unmarked
-     * when it closes. */
+     * patch). The mark itself is idempotent in lws, but the flag keeps the
+     * once-per-request guarantee explicit rather than leaning on lws
+     * internals. */
     if (req->request_received || !req->body_complete || !req->dispatched || req->responded) {
         return;
     }
