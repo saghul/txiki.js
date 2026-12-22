@@ -552,9 +552,19 @@ static void tjs_http_mark_stream_idle_ok(TJSHttpRequest *req) {
  * here. Request-receive timeouts stay armed: this runs only when both
  * body_complete and dispatched are set, so a body that is still arriving, or
  * a handler that has not run yet, keeps its timeout.
+ *
+ * wsi is the callback's wsi, not req->wsi, and the liveness check comes
+ * first: invoking the handler can complete the request synchronously — the
+ * JS glue sends a buffered response inside tjs_call_handler's microtask
+ * drain — which frees req. tjs_http_req_complete clears lws_wsi_user exactly
+ * when it frees req, so comparing the user pointer tells us req is still
+ * this request's; a completed request has no pending handler left to
+ * protect, so skipping it is correct.
  */
-static void tjs_http_request_received(TJSHttpRequest *req) {
-    struct lws *wsi = req->wsi;
+static void tjs_http_request_received(struct lws *wsi, TJSHttpRequest *req) {
+    if (lws_wsi_user(wsi) != req) {
+        return;
+    }
 
     /* Once per request: an h2 empty-body request raises both the no-body
      * HTTP step and BODY_COMPLETION (empty-body-completion-any-method
@@ -1043,7 +1053,7 @@ static int tjs_http_callback(struct lws *wsi, enum lws_callback_reasons reason, 
             /* No body expected. Invoke handler immediately. */
             req->body_complete = true;
             tjs_http_invoke_handler(s, req);
-            tjs_http_request_received(req);
+            tjs_http_request_received(wsi, req);
             return 0;
         }
 
@@ -1083,13 +1093,13 @@ static int tjs_http_callback(struct lws *wsi, enum lws_callback_reasons reason, 
                 /* The handler already runs (it was invoked at the head, to
                  * stream the body): end its body stream instead. */
                 tjs_http_end_body_stream(s, req, false);
-                tjs_http_request_received(req);
+                tjs_http_request_received(wsi, req);
                 return 0;
             }
 
             req->body_complete = true;
             tjs_http_invoke_handler(s, req);
-            tjs_http_request_received(req);
+            tjs_http_request_received(wsi, req);
             return 0;
         }
 
