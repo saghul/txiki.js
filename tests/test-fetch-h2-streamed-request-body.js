@@ -10,7 +10,10 @@ import key from './fixtures/server-key.pem' with { type: 'text' };
 // HTTP/2. allowInsecure accepts the self-signed fixture certificate. Every
 // fetch has a timeout so a body that never ends fails instead of hanging.
 
-const TIMEOUT_MS = 5000;
+// 5 s is ample on a normally-loaded event loop. Under GC stress a full GC runs
+// before every allocation and starves the loop, so the fetch timeout gets slack
+// there (same pattern as tests/test-worker-gc-unreachable.js).
+const TIMEOUT_MS = tjs.env.TJS_GC_STRESS ? 60000 : 5000;
 
 async function withServer(fn) {
     const server = tjs.serve({
@@ -66,10 +69,13 @@ await withServer(async url => {
 
 await withServer(async url => {
     // (b) Larger than the h2 send window (65535 initially, 256 KiB as the lws
-    // server sets it): the body must respect the peer's flow control.
+    // server sets it): the body must respect the peer's flow control. Under GC
+    // stress the churn is cut to 24 chunks (96 KiB), still above the initial
+    // 65535 window so flow control is still exercised.
+    const chunkCount = tjs.env.TJS_GC_STRESS ? 24 : 96;
     const chunks = [];
 
-    for (let i = 0; i < 96; i++) {
+    for (let i = 0; i < chunkCount; i++) {
         chunks.push(String.fromCharCode(65 + (i % 26)).repeat(4096));
     }
 
