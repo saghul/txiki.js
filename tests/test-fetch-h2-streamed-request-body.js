@@ -9,8 +9,10 @@ import key from './fixtures/server-key.pem' with { type: 'text' };
 // The server advertises only "h2" via tls.alpn, so the connection must be
 // HTTP/2. allowInsecure accepts the self-signed fixture certificate. Every
 // fetch has a timeout so a body that never ends fails instead of hanging.
+// Under GC stress + ASAN on slow CI cores the per-fetch wall time grows past
+// 5 s, so give it more headroom there.
 
-const TIMEOUT_MS = 5000;
+const TIMEOUT_MS = tjs.env.TJS_GC_STRESS ? 30000 : 5000;
 
 async function withServer(fn) {
     const server = tjs.serve({

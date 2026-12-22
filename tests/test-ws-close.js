@@ -13,6 +13,7 @@ ws.addEventListener('open', async () => {
     const bogusReason = new TextDecoder().decode(u8);
 
     assert.throws(() => ws.close(3000, bogusReason), SyntaxError, 'Too large reason');
+    assert.throws(() => ws.close(3000, '🚀'.repeat(31)), SyntaxError, 'Too large UTF-8 reason');
 
     ws.close(3000, 'Good bye!');
     await server.close();
