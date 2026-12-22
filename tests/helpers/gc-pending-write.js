@@ -18,23 +18,35 @@ const GC_STRESS = Boolean(tjs.env.TJS_GC_STRESS);
 // peer isn't reading (AF_UNIX ~200 KiB, TCP 128 KiB rmem + autotuned wmem).
 const SIZES = GC_STRESS ? { tcp: 8 * MiB, pipe: 1 * MiB, tls: 4 * MiB } : { tcp: 16 * MiB, pipe: 16 * MiB, tls: 16 * MiB };
 
-// Fail fast (before the runner's 30 s timeout) if the write never settles.
+// Stall interval, not a total-time limit: fail only when the server receives
+// no new bytes for this long. A write that is slow but still progressing under
+// load may take longer than this.
 const TIMEOUT = GC_STRESS ? 20000 : 5000;
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-// Fail instead of hanging into the runner timeout.
-async function withTimeout(promise, what) {
+// Rejects when no new bytes arrive for TIMEOUT ms. noteProgress() rearms the
+// interval on every received chunk, so a progressing write never trips it.
+function watchForStall(getReceived, size) {
+    const { promise, reject } = Promise.withResolvers();
     let timer;
-    const expired = new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`${what} did not settle within ${TIMEOUT} ms`)), TIMEOUT);
-    });
 
-    try {
-        return await Promise.race([ promise, expired ]);
-    } finally {
+    const rearm = () => {
         clearTimeout(timer);
-    }
+        timer = setTimeout(() => reject(new Error(
+            `pending write stalled: no new bytes received for ${TIMEOUT} ms (received ${getReceived()} of ${size} bytes)`)),
+            TIMEOUT);
+    };
+
+    rearm();
+
+    return {
+        promise,
+        noteProgress: rearm,
+        stop() {
+            clearTimeout(timer);
+        },
+    };
 }
 
 function pipeName() {
@@ -132,33 +144,35 @@ export async function runPendingWriteGcTest(kind) {
 
     const reader = readable.getReader();
     const received = new Uint8Array(SIZE);
+    let receivedSoFar = 0;
+    const stall = watchForStall(() => receivedSoFar, SIZE);
     const readAll = (async () => {
-        let total = 0;
-
         for (;;) {
             const { value, done } = await reader.read();
 
             if (done) {
-                return total;
+                return receivedSoFar;
             }
 
-            if (total + value.length > SIZE) {
+            if (receivedSoFar + value.length > SIZE) {
                 assert.fail(`server received more than ${SIZE} bytes`);
             }
 
-            received.set(value, total);
-            total += value.length;
+            received.set(value, receivedSoFar);
+            receivedSoFar += value.length;
+            stall.noteProgress();
         }
     })();
 
     try {
-        await withTimeout(clientDone, 'client write and close');
+        await Promise.race([ clientDone, stall.promise ]);
 
-        const total = await withTimeout(readAll, 'server read to EOF');
+        const total = await Promise.race([ readAll, stall.promise ]);
 
         assert.eq(total, SIZE, `server received all ${SIZE} bytes`);
         assert.eq(await sha256(received), expected, 'server received the data intact');
     } finally {
+        stall.stop();
         clearInterval(gcTimer);
         conn.close();
         acceptReader.releaseLock();
