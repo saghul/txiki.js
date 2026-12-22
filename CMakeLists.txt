@@ -551,26 +551,15 @@ set(LWS_MBEDTLS_LIBRARIES mbedtls mbedx509 mbedcrypto CACHE STRING "" FORCE)
 set(LWS_MBEDTLS_INCLUDE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/deps/mbedtls/include" CACHE STRING "" FORCE)
 
 # Carried fixes for libwebsockets (patches/lws-*.patch), none upstream yet:
-#   - lws-vhost-inherit-context-log-cx.patch: a vhost created without
-#     info->log_cx (e.g. lws's internal "system" vhost) bound to the global
-#     log context instead of its context's, so per-runtime log contexts still
-#     raced on the global one's unlocked refcount across Worker threads.
 #   - lws-socks5-empty-address-disables.patch: socks_proxy_address = "" (our
 #     "no socks proxy") fails vhost creation since upstream 3e7f041dd, and
 #     NULL would make lws honour socks_proxy from the environment.
 #   - lws-h1-restart-queued-on-connection-close.patch: requests queued on an
 #     h1 connection whose response says it won't be kept alive were moved
 #     back to "unconnected" but never restarted, so they never settled.
-#   - lws-mbedtls-client-no-h3-alpn-over-tcp.patch: the client offers its
-#     per-connection ALPN list verbatim, and a list without h3 disables the
-#     h3 upgrade, so ours names h3; keep it off the TCP handshake (Fastly
-#     selects it there).
 #   - lws-cache-l1-serves-when-jar-busy.patch: lws no longer waits for the
 #     shared cookie jar's lock, and a cookie whose jar write was skipped
 #     because another tjs process held it was not sent back even in-process.
-#   - lws-remove-from-sul-clears-close-decided.patch: an h1 request aborted
-#     just before its transaction completed and handed its connection to a
-#     queued one was never closed, only freed when the runtime exited.
 #   - lws-h2-client-rst-abandoned-stream.patch: a client h2 stream closed
 #     before its answer ended (an aborted fetch on a pooled connection) was
 #     never reset, so the server went on sending its answer; it now gets
