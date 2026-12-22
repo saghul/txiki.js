@@ -10,7 +10,11 @@ import key from './fixtures/server-key.pem' with { type: 'text' };
 // The server advertises only "h2", so this can never pass over HTTP/1.1.
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-const N = 40;
+// Under GC stress a full GC runs before every allocation, which makes 40
+// iterations overrun the CI per-test timeout; 2 still exercise the repeated
+// abort->RST_STREAM path on every run (the 40-iteration stress runs on every
+// other build).
+const N = tjs.env.TJS_GC_STRESS ? 2 : 40;
 
 let cancelled = 0;
 const server = tjs.serve({

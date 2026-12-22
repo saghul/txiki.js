@@ -13,6 +13,9 @@ import key from './fixtures/server-key.pem' with { type: 'text' };
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const FULL = 4096;
+// Under GC stress a full GC runs before every allocation and the streaming
+// server's pull loop starves the event loop, so the race needs more headroom.
+const RACE_MS = tjs.env.TJS_GC_STRESS ? 30000 : 10000;
 
 const server = tjs.serve({
     port: 0,
@@ -52,10 +55,10 @@ try {
     const result = await Promise.race([
         fetch(`${base}/full`, { allowInsecure: true })
             .then(async r => ({ status: r.status, body: (await r.text()).length })),
-        sleep(10000).then(() => null),
+        sleep(RACE_MS).then(() => null),
     ]);
 
-    assert.ok(result, 'fetch while the stream is writing: answered within 10 s');
+    assert.ok(result, `fetch while the stream is writing: answered within ${RACE_MS / 1000} s`);
     assert.eq(result.status, 200, 'fetch while the stream is writing: status');
     assert.eq(result.body, FULL, 'fetch while the stream is writing: body');
 
