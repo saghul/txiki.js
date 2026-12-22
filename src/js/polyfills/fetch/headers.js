@@ -1,3 +1,12 @@
+function isIterableObject(value) {
+    if ((typeof value !== 'object' || value === null) && typeof value !== 'function') {
+        return false;
+    }
+
+    const iterator = value[Symbol.iterator];
+
+    return iterator !== undefined && iterator !== null;
+}
 
 export class Headers {
     #map;
@@ -5,28 +14,36 @@ export class Headers {
     constructor(headers) {
         this.#map = {};
 
-        if (headers instanceof Headers) {
-            headers.forEach(function (value, name) {
-                this.append(name, value);
-            }, this);
-        } else if (Array.isArray(headers)) {
-            headers.forEach(function (header) {
-                if (header.length !== 2) {
-                    throw new TypeError('Expected name/value pair to be length 2, found' + header.length);
+        // Fill through the private methods only: the spec's "fill" never
+        // calls the public ones, which a subclass may override.
+        if (isIterableObject(headers)) {
+            for (const header of headers) {
+                if (!isIterableObject(header)) {
+                    throw new TypeError('Expected name/value pair to be an iterable object');
                 }
 
-                this.append(header[0], header[1]);
-            }, this);
+                const pair = [ ...header ];
+
+                if (pair.length !== 2) {
+                    throw new TypeError('Expected name/value pair to be length 2, found ' + pair.length);
+                }
+
+                this.#append(pair[0], pair[1]);
+            }
         } else if (headers) {
-            Object.getOwnPropertyNames(headers).forEach(function (name) {
-                this.append(name, headers[name]);
-            }, this);
+            for (const name of Object.getOwnPropertyNames(headers)) {
+                this.#append(name, headers[name]);
+            }
         }
+    }
+
+    append(name, value) {
+        this.#append(name, value);
     }
 
     // Set-Cookie values are kept as a list: they must never be combined into
     // one line (RFC 6265 § 3), so iteration yields one entry per cookie.
-    append(name, value) {
+    #append(name, value) {
         name = normalizeName(name);
         value = normalizeValue(value);
         var oldValue = this.#map[name];
@@ -49,7 +66,7 @@ export class Headers {
     get(name) {
         name = normalizeName(name);
 
-        if (!this.has(name)) {
+        if (!this.#has(name)) {
             return null;
         }
 
@@ -59,11 +76,15 @@ export class Headers {
     }
 
     getSetCookie() {
-        return this.has('set-cookie') ? [ ...this.#map['set-cookie'] ] : [];
+        return this.#has('set-cookie') ? [ ...this.#map['set-cookie'] ] : [];
     }
 
     has(name) {
-        return Object.prototype.hasOwnProperty.call(this.#map, normalizeName(name));
+        return this.#has(normalizeName(name));
+    }
+
+    #has(name) {
+        return Object.prototype.hasOwnProperty.call(this.#map, name);
     }
 
     set(name, value) {
@@ -74,47 +95,35 @@ export class Headers {
     }
 
     forEach(callback, thisArg) {
+        for (const [ name, value ] of this.#entries()) {
+            callback.call(thisArg, value, name, this);
+        }
+    }
+
+    *#entries() {
         for (const name in this.#map) {
-            if (Object.prototype.hasOwnProperty.call(this.#map, name)) {
+            if (this.#has(name)) {
                 if (name === 'set-cookie') {
                     for (const value of [ ...this.#map[name] ]) {
-                        callback.call(thisArg, value, name, this);
+                        yield [ name, value ];
                     }
                 } else {
-                    callback.call(thisArg, this.#map[name], name, this);
+                    yield [ name, this.#map[name] ];
                 }
             }
         }
     }
 
     keys() {
-        const items = [];
-
-        this.forEach(function (_, name) {
-            items.push(name);
-        });
-
-        return items.values();
+        return Array.from(this.#entries(), ([ name ]) => name).values();
     }
 
     values() {
-        const items = [];
-
-        this.forEach(function (value) {
-            items.push(value);
-        });
-
-        return items.values();
+        return Array.from(this.#entries(), ([ , value ]) => value).values();
     }
 
     entries() {
-        const items = [];
-
-        this.forEach(function (value, name) {
-            items.push([ name, value ]);
-        });
-
-        return items.values();
+        return Array.from(this.#entries()).values();
     }
 
     get [Symbol.toStringTag]() {

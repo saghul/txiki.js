@@ -560,6 +560,9 @@ set(LWS_MBEDTLS_INCLUDE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/deps/mbedtls/include" 
 #   - lws-cache-l1-serves-when-jar-busy.patch: lws no longer waits for the
 #     shared cookie jar's lock, and a cookie whose jar write was skipped
 #     because another tjs process held it was not sent back even in-process.
+#   - lws-h2-empty-body-completion-any-method.patch: an h2 request ended with
+#     its HEADERS got the empty body completion only for POST, so an empty
+#     no-Content-Length PUT / PATCH / DELETE whose body we stream never ended.
 #   - lws-h2-client-rst-abandoned-stream.patch: a client h2 stream closed
 #     before its answer ended (an aborted fetch on a pooled connection) was
 #     never reset, so the server went on sending its answer; it now gets
