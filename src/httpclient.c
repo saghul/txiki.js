@@ -823,6 +823,18 @@ static int tjs_lws_http_callback(struct lws *wsi, enum lws_callback_reasons reas
 
             fire_response_headers(h, wsi);
 
+            /* lws times out an h2 client connection after timeout_secs of rx
+             * silence even mid-body; a browser does not cut an idle response
+             * body (SSE, long poll). Opt the mux stream out via the long-poll
+             * API, which marks it immortal on the next writable pass: lws's
+             * own h2 parser reads the response headers after this callback
+             * returns, so nothing may detach them here. The user's timeout
+             * and abort still apply (abort goes through LWS_TO_KILL_ASYNC,
+             * which overrides immortality). */
+            if (httpclient_wsi_is_mux(wsi)) {
+                lws_h2_client_stream_long_poll_rxonly(wsi);
+            }
+
             maybe_invoke_callback(h, HC_CALLBACK_HEADERSCOMPLETE, 0, NULL);
             break;
         }
