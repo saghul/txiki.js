@@ -109,6 +109,9 @@ typedef struct {
     uv_poll_t poll;
     lws_sockfd_type fd;
     int events;        /* UV_READABLE | UV_WRITABLE currently subscribed */
+    int armed_events;  /* mask uv_poll_start() last succeeded with; 0 if stopped */
+    bool in_service;   /* inside lws_service_fd() from our own poll callback */
+    bool closing;      /* watcher destroy begun: never (re)start the poll again */
     bool close_fd;     /* close fd once the uv handle is closed */
     UT_hash_handle hh; /* in TJSEvlibPt watchers, keyed by key */
 } TJSEvlibWatcher;
@@ -171,6 +174,8 @@ static void tjs__evlib_watcher_close_cb(uv_handle_t *handle) {
     tjs__free(watcher);
 }
 
+static void tjs__evlib_watcher_flush(TJSEvlibWatcher *watcher);
+
 static void tjs__evlib_poll_cb(uv_poll_t *handle, int status, int events) {
     TJSEvlibWatcher *watcher = handle->data;
     CHECK_NOT_NULL(watcher);
@@ -197,12 +202,45 @@ static void tjs__evlib_poll_cb(uv_poll_t *handle, int status, int events) {
         }
     }
 
+    watcher->in_service = true;
     lws_service_fd(cx, &pfd);
+    watcher->in_service = false;
+    tjs__evlib_watcher_flush(watcher);
+}
+
+/* Apply a poll-set change that accumulated while the watcher was idle, and
+ * only if the wanted mask actually differs from the armed one.  kqueue
+ * reports reads and writes as separate kevents and uv_poll_start()
+ * invalidates the fd's other pending kevents, so restarting the poll for
+ * every lws pollfd change discards the pending READ kevent; level-triggered
+ * it is then re-reported and discarded again, starving reads on a
+ * continuously-writing connection.  lws toggles events inside a single
+ * lws_service_fd() call (POLLOUT off and on while streaming), so changes
+ * made under in_service are deferred to this flush, which sees only the
+ * net mask and restarts the poll at most once. */
+static void tjs__evlib_watcher_flush(TJSEvlibWatcher *watcher) {
+    if (watcher->closing || watcher->events == watcher->armed_events) {
+        return;
+    }
+
+    if (watcher->events) {
+        if (uv_poll_start(&watcher->poll, watcher->events, tjs__evlib_poll_cb) == 0) {
+            watcher->armed_events = watcher->events;
+        }
+    } else {
+        uv_poll_stop(&watcher->poll);
+        watcher->armed_events = 0;
+    }
 }
 
 static void tjs__evlib_watcher_destroy(TJSEvlibPt *evpt, TJSEvlibWatcher *watcher, bool close_fd) {
     HASH_DEL(evpt->watchers, watcher);
     watcher->close_fd = close_fd;
+    /* lws can destroy this watcher from inside lws_service_fd(); the heap
+     * watcher stays valid until its async uv_close callback, so the
+     * post-service flush in the poll callback must not restart it. */
+    watcher->closing = true;
+    watcher->armed_events = 0;
     uv_poll_stop(&watcher->poll);
     uv_close((uv_handle_t *) &watcher->poll, tjs__evlib_watcher_close_cb);
 }
@@ -294,6 +332,9 @@ static TJSEvlibWatcher *tjs__evlib_watcher_create(TJSEvlibPt *evpt,
     watcher->key.pidx = pidx;
     watcher->fd = fd;
     watcher->events = 0;
+    watcher->armed_events = 0;
+    watcher->in_service = false;
+    watcher->closing = false;
     watcher->close_fd = false;
 
     int r;
@@ -336,11 +377,13 @@ static void tjs__evlib_watcher_apply(TJSEvlibWatcher *watcher, unsigned int flag
         }
     }
 
-    if (watcher->events) {
-        uv_poll_start(&watcher->poll, watcher->events, tjs__evlib_poll_cb);
-    } else {
-        uv_poll_stop(&watcher->poll);
+    if (watcher->in_service) {
+        /* Inside lws_service_fd(): the poll callback flushes once when it
+         * returns, collapsing the mid-batch toggles into one restart. */
+        return;
     }
+
+    tjs__evlib_watcher_flush(watcher);
 }
 
 static void tjs__evlib_timer_cb(uv_timer_t *handle);
