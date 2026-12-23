@@ -9,11 +9,10 @@ import key from './fixtures/server-key.pem' with { type: 'text' };
 // The server advertises only "h2" via tls.alpn, so the connection must be
 // HTTP/2. allowInsecure accepts the self-signed fixture certificate. Every
 // fetch has a timeout so a body that never ends fails instead of hanging.
+// Under GC stress + ASAN on slow CI cores the per-fetch wall time grows past
+// 5 s, so give it more headroom there.
 
-// 5 s is ample on a normally-loaded event loop. Under GC stress a full GC runs
-// before every allocation and starves the loop, so the fetch timeout gets slack
-// there (same pattern as tests/test-worker-gc-unreachable.js).
-const TIMEOUT_MS = tjs.env.TJS_GC_STRESS ? 60000 : 5000;
+const TIMEOUT_MS = tjs.env.TJS_GC_STRESS ? 30000 : 5000;
 
 async function withServer(fn) {
     const server = tjs.serve({
