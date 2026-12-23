@@ -86,8 +86,9 @@ typedef struct TJSHttpRequest {
     char remote_addr[64];
     TJSHttpVersion http_version; /* wire protocol the request arrived over */
     bool body_complete;
-    bool dispatched; /* JS handler has been invoked for this request */
-    bool chunked;    /* body is streamed to JS (h1 chunked, or h2 without Content-Length) */
+    bool dispatched;       /* JS handler has been invoked for this request */
+    bool request_received; /* tjs_http_request_received() has run for this request */
+    bool chunked;          /* body is streamed to JS (h1 chunked, or h2 without Content-Length) */
 
     /* Response state. */
     bool responded;
@@ -518,6 +519,77 @@ static void tjs_http_invoke_handler(TJSHttpServer *s, TJSHttpRequest *req) {
 
     for (size_t i = 0; i < countof(args); i++) {
         JS_FreeValue(ctx, args[i]);
+    }
+}
+
+/*
+ * A streaming response (e.g. SSE) may legitimately idle for any length of time
+ * between chunks, and tjs.serve puts no idle limit on it. Without this, lws's
+ * pending timeouts cut it mid-body: the h1 request-content timeout, the h2/h3
+ * response watchdog and, on h2, the connection's keepalive-idle timeout. This
+ * clears the stream's timeout and, on a mux stream, keeps the connection
+ * immortal while the stream is open.
+ *
+ * Only once the request body is complete: lws_http_mark_sse() detaches the
+ * request headers (we copied them already) and lws then closes an h1 SSE
+ * connection on any further rx, which would cut a chunked request body that
+ * is still streaming in.
+ */
+static void tjs_http_mark_stream_idle_ok(TJSHttpRequest *req) {
+    lws_http_mark_sse(req->wsi);
+}
+
+/*
+ * The request is fully received and handed to JS: from here on, how long the
+ * handler takes to return its Response is not lws's business. Like Node
+ * (server.timeout = 0) and Deno, tjs.serve puts no limit on handler time once
+ * the request is in. lws arms a request-content timeout "for the content to
+ * arrive" and only h1 clears it at body completion, so a bodyless request and
+ * every h2/h3 stream would otherwise be cut mid-handler.
+ *
+ * Once the response has started, lws's response watchdog (and, for a
+ * streaming response, the SSE mark) owns the stream and must not be cleared
+ * here. Request-receive timeouts stay armed: this runs only when both
+ * body_complete and dispatched are set, so a body that is still arriving, or
+ * a handler that has not run yet, keeps its timeout.
+ *
+ * wsi is the callback's wsi, not req->wsi, and the liveness check comes
+ * first: invoking the handler can complete the request synchronously — the
+ * JS glue sends a buffered response inside tjs_call_handler's microtask
+ * drain — which frees req. tjs_http_req_complete clears lws_wsi_user exactly
+ * when it frees req, so comparing the user pointer tells us req is still
+ * this request's; a completed request has no pending handler left to
+ * protect, so skipping it is correct.
+ */
+static void tjs_http_request_received(struct lws *wsi, TJSHttpRequest *req) {
+    if (lws_wsi_user(wsi) != req) {
+        return;
+    }
+
+    /* Once per request: an h2 empty-body request raises both the no-body
+     * HTTP step and BODY_COMPLETION (empty-body-completion-any-method
+     * patch). The mark itself is idempotent in lws, but the flag keeps the
+     * once-per-request guarantee explicit rather than leaning on lws
+     * internals. */
+    if (req->request_received || !req->body_complete || !req->dispatched || req->responded) {
+        return;
+    }
+    req->request_received = true;
+
+    if (lws_get_network_wsi(wsi) != wsi) {
+        /*
+         * h2/h3 stream: clearing only the stream timeout would make it
+         * "not busy", and the connection's keep-alive idle timer (5 s by
+         * default) would then close the whole connection mid-handler. Mark
+         * the stream immortal instead: it clears the stream timeout and
+         * keeps the connection alive until the stream closes. Safe to
+         * detach the header buffer here: txiki copies request headers into
+         * req->headers_arr at LWS_CALLBACK_HTTP and never reads lws_hdr_*
+         * on this wsi afterwards.
+         */
+        lws_http_mark_sse(wsi);
+    } else {
+        lws_set_timeout(wsi, NO_PENDING_TIMEOUT, 0);
     }
 }
 
@@ -981,6 +1053,7 @@ static int tjs_http_callback(struct lws *wsi, enum lws_callback_reasons reason, 
             /* No body expected. Invoke handler immediately. */
             req->body_complete = true;
             tjs_http_invoke_handler(s, req);
+            tjs_http_request_received(wsi, req);
             return 0;
         }
 
@@ -1013,14 +1086,20 @@ static int tjs_http_callback(struct lws *wsi, enum lws_callback_reasons reason, 
             }
 
             if (req->chunked) {
+                if (req->streaming) {
+                    tjs_http_mark_stream_idle_ok(req);
+                }
+
                 /* The handler already runs (it was invoked at the head, to
                  * stream the body): end its body stream instead. */
                 tjs_http_end_body_stream(s, req, false);
+                tjs_http_request_received(wsi, req);
                 return 0;
             }
 
             req->body_complete = true;
             tjs_http_invoke_handler(s, req);
+            tjs_http_request_received(wsi, req);
             return 0;
         }
 
@@ -2007,6 +2086,10 @@ static JSValue tjs_httpserver_send_headers(JSContext *ctx, JSValue this_val, int
     if (lws_finalize_write_http_header(req->wsi, start, &p, end)) {
         js_free(ctx, header_buf);
         return JS_ThrowPlainError(ctx, "failed to write response headers");
+    }
+
+    if (req->body_complete) {
+        tjs_http_mark_stream_idle_ok(req);
     }
 
     js_free(ctx, header_buf);

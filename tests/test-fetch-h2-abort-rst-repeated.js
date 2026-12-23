@@ -2,12 +2,6 @@ import assert from 'tjs:assert';
 import cert from './fixtures/server-cert.pem' with { type: 'text' };
 import key from './fixtures/server-key.pem' with { type: 'text' };
 
-// Skipped under GC stress: h2 response bodies stall there (t_a77e0129), so the
-// timing this test relies on no longer holds.
-if (tjs.env.TJS_GC_STRESS) {
-    tjs.exit(0);
-}
-
 // HTTP/2: fetches aborted one after another on a pooled connection that another
 // stream keeps open each reset their stream, so they don't pile up on it. Without
 // the reset the server kept every aborted stream open and sending, and after
@@ -16,7 +10,11 @@ if (tjs.env.TJS_GC_STRESS) {
 // The server advertises only "h2", so this can never pass over HTTP/1.1.
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-const N = 40;
+// Under GC stress a full GC runs before every allocation, which makes 40
+// iterations overrun the CI per-test timeout; 2 still exercise the repeated
+// abort->RST_STREAM path on every run (the 40-iteration stress runs on every
+// other build).
+const N = tjs.env.TJS_GC_STRESS ? 2 : 40;
 
 let cancelled = 0;
 const server = tjs.serve({
