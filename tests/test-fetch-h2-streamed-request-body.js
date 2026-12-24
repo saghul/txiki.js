@@ -9,8 +9,10 @@ import key from './fixtures/server-key.pem' with { type: 'text' };
 // The server advertises only "h2" via tls.alpn, so the connection must be
 // HTTP/2. allowInsecure accepts the self-signed fixture certificate. Every
 // fetch has a timeout so a body that never ends fails instead of hanging.
+// Under GC stress + ASAN on slow CI cores the per-fetch wall time grows past
+// 5 s, so give it more headroom there.
 
-const TIMEOUT_MS = 5000;
+const TIMEOUT_MS = tjs.env.TJS_GC_STRESS ? 30000 : 5000;
 
 async function withServer(fn) {
     const server = tjs.serve({
@@ -66,10 +68,13 @@ await withServer(async url => {
 
 await withServer(async url => {
     // (b) Larger than the h2 send window (65535 initially, 256 KiB as the lws
-    // server sets it): the body must respect the peer's flow control.
+    // server sets it): the body must respect the peer's flow control. Under GC
+    // stress the churn is cut to 24 chunks (96 KiB), still above the initial
+    // 65535 window so flow control is still exercised.
+    const chunkCount = tjs.env.TJS_GC_STRESS ? 24 : 96;
     const chunks = [];
 
-    for (let i = 0; i < 96; i++) {
+    for (let i = 0; i < chunkCount; i++) {
         chunks.push(String.fromCharCode(65 + (i % 26)).repeat(4096));
     }
 

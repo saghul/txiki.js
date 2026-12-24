@@ -2,12 +2,6 @@ import assert from 'tjs:assert';
 import cert from './fixtures/server-cert.pem' with { type: 'text' };
 import key from './fixtures/server-key.pem' with { type: 'text' };
 
-// Skipped under GC stress: h2 response bodies stall there (t_a77e0129), so the
-// timing this test relies on no longer holds.
-if (tjs.env.TJS_GC_STRESS) {
-    tjs.exit(0);
-}
-
 // HTTP/2: aborting a fetch that shares a pooled connection resets its stream
 // (RST_STREAM), so the server stops producing that response body: its cancel()
 // runs. The other streams on the connection keep delivering, and the
@@ -18,6 +12,9 @@ if (tjs.env.TJS_GC_STRESS) {
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const FULL = 4096;
+// Cancel propagation is wall-clock bound; under GC stress + ASAN a full GC
+// runs before every allocation and can push it past a second.
+const CANCEL_MS = tjs.env.TJS_GC_STRESS ? 5000 : 1000;
 
 async function withServer(fn) {
     const states = new Map();
@@ -58,13 +55,13 @@ async function withServer(fn) {
 }
 
 async function waitCancelled(state, what) {
-    const deadline = Date.now() + 1000;
+    const deadline = Date.now() + CANCEL_MS;
 
     while (!state.cancelled && Date.now() < deadline) {
         await sleep(10);
     }
 
-    assert.ok(state.cancelled, `${what}: server body cancel() called within 1 s (pushes ${state.pushes})`);
+    assert.ok(state.cancelled, `${what}: server body cancel() called within ${CANCEL_MS / 1000} s (pushes ${state.pushes})`);
 }
 
 async function readBytes(reader, min) {
