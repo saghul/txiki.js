@@ -198,6 +198,8 @@ struct TJSRuntime {
         JSValue internal_message_pipe;
         JSValue error_event_ctor;
     } builtins;
+    /* Absolute paths of the --preload modules, NULL-terminated. Inherited by Workers. */
+    char **preloads;
     struct list_head pending_rejections;
     /* Self-pins of all active native handles (TJSHandlePin), so teardown can
      * drop them and let the final GC collect and close the handles. */

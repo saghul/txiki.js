@@ -14,6 +14,14 @@ core.defineEventAttribute(Object.getPrototypeOf(self), 'message');
 core.defineEventAttribute(Object.getPrototypeOf(self), 'messageerror');
 core.defineEventAttribute(Object.getPrototypeOf(self), 'error');
 
+core.workerRunPreloads = async (preloads, evalEntry) => {
+    for (const preload of preloads) {
+        await import(preload);
+    }
+
+    evalEntry();
+};
+
 // Enabling inbound delivery is deferred until the worker's entry module has run
 // (worker.c calls this after evaluating it), so a message the parent posts during
 // startup is buffered and then delivered rather than dispatched to the still

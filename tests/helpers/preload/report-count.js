@@ -1,0 +1,1 @@
+self.postMessage(globalThis.preloadCount);

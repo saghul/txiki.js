@@ -475,11 +475,6 @@ char *tjs_module_normalizer(JSContext *ctx, const char *base_name, const char *n
         return js_strdup(ctx, name);
     }
 
-    /* Normalize base_name. This is the path to the importing module, and
-     * it should have the platform native path separator.
-     */
-    tjs__normalize_pathsep(name);
-
     r = strrchr(base_name, TJS__PATHSEP);
     if (r) {
         len = r - base_name;
