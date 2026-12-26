@@ -107,7 +107,7 @@ await client.closed;
 
 ## TLS
 
-`TLSSocket` and `TLSServerSocket` mirror the TCP classes but transparently encrypt the connection: the bytes you read and write are always plaintext — TLS framing is handled for you. The open info also carries the negotiated ALPN protocol (`alpn: string | null`).
+`TLSSocket` and `TLSServerSocket` mirror the TCP classes but transparently encrypt the connection: the bytes you read and write are always plaintext — TLS framing is handled for you. The open info also carries the negotiated ALPN protocol (`alpn: string | null`). On a client socket it also carries the leaf certificate the server presented, DER-encoded (`peerCertificate: ArrayBuffer | null`), for checks beyond chain and hostname verification, such as pinning or reading an extension.
 
 ### Client
 

@@ -1118,6 +1118,18 @@ static JSValue tjs_tls_get_alpn(JSContext *ctx, JSValue this_val, int argc, JSVa
     return JS_NULL;
 }
 
+static JSValue tjs_tls_get_peer_certificate(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
+    TJSTlsStream *s = tjs_tls_get(ctx, this_val);
+    if (!s) {
+        return JS_EXCEPTION;
+    }
+    const mbedtls_x509_crt *crt = mbedtls_ssl_get_peer_cert(&s->ssl);
+    if (crt) {
+        return JS_NewArrayBufferCopy(ctx, crt->raw.p, crt->raw.len);
+    }
+    return JS_NULL;
+}
+
 static JSValue tjs_tls_cb_get(JSContext *ctx, JSValue this_val, int magic) {
     TJSTlsStream *s = JS_GetOpaque2(ctx, this_val, tjs__class_id(ctx, TJS_CLASS_TLS));
     if (!s) {
@@ -1520,6 +1532,7 @@ static const JSCFunctionListEntry tjs_tls_proto_funcs[] = {
     TJS_CFUNC_DEF("setKeepAlive", 2, tjs_tls_keepalive),
     TJS_CFUNC_DEF("setNoDelay",   1, tjs_tls_nodelay),
     TJS_CFUNC_DEF("getAlpn",      0, tjs_tls_get_alpn),
+    TJS_CFUNC_DEF("getPeerCertificate", 0, tjs_tls_get_peer_certificate),
 };
 /* clang-format on */
 
