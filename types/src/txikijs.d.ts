@@ -1447,6 +1447,11 @@ declare global {
         remotePort: number;
         /** The ALPN protocol negotiated during the TLS handshake, or null. */
         alpn: string | null;
+        /**
+        * The leaf certificate the server presented during the TLS handshake,
+        * DER-encoded, or null if it presented none. Set on client sockets.
+        */
+        peerCertificate: ArrayBuffer | null;
     }
 
     /**
