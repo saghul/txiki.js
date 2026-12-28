@@ -407,6 +407,13 @@ static JSValue tjs_new_worker(JSContext *ctx, TJSMailbox *rx, TJSMailbox *tx) {
 }
 
 static JSValue tjs_worker_constructor(JSContext *ctx, JSValue new_target, int argc, JSValue *argv) {
+    TJSRuntime *qrt = TJS_GetRuntime(ctx);
+    CHECK_NOT_NULL(qrt);
+
+    if (tjs__lws_resolve_cookie_jar_path(qrt) != 0) {
+        return JS_EXCEPTION;
+    }
+
     const char *specifier = JS_ToCString(ctx, argv[0]);
     if (!specifier) {
         return JS_EXCEPTION;
@@ -433,9 +440,6 @@ static JSValue tjs_worker_constructor(JSContext *ctx, JSValue new_target, int ar
     CHECK_EQ(uv_sem_init(&sem, 0), 0);
 
     const char *source = JS_IsUndefined(argv[1]) ? NULL : JS_ToCString(ctx, argv[1]);
-
-    TJSRuntime *qrt = TJS_GetRuntime(ctx);
-    CHECK_NOT_NULL(qrt);
 
     worker_data_t worker_data = { .rx = m1, /* worker side: receives on m1, sends to m0 */
                                   .tx = m0,

@@ -138,19 +138,14 @@ static int tjs__argc = 0;
 static char **tjs__argv = NULL;
 
 
-static JSValue tjs__set_cookie_jar_path(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
+static JSValue tjs__set_cookie_jar_path_resolver(JSContext *ctx, JSValue this_val, int argc, JSValue *argv) {
     TJSRuntime *qrt = TJS_GetRuntime(ctx);
     CHECK_NOT_NULL(qrt);
 
-    CHECK_EQ(qrt->lws.cookie_jar_path, NULL);
+    CHECK(JS_IsUndefined(qrt->builtins.cookie_jar_path_resolver));
+    CHECK(JS_IsFunction(ctx, argv[0]));
 
-    const char *path = JS_ToCString(ctx, argv[0]);
-    if (!path) {
-        return JS_EXCEPTION;
-    }
-
-    qrt->lws.cookie_jar_path = js_strdup(ctx, path);
-    JS_FreeCString(ctx, path);
+    qrt->builtins.cookie_jar_path_resolver = JS_DupValue(ctx, argv[0]);
 
     return JS_UNDEFINED;
 }
@@ -312,8 +307,8 @@ static void tjs__bootstrap_core(JSContext *ctx, JSValue ns) {
                               JS_PROP_C_W_E);
     JS_DefinePropertyValueStr(ctx,
                               ns,
-                              "setCookieJarPath",
-                              JS_NewCFunction(ctx, tjs__set_cookie_jar_path, "setCookieJarPath", 1),
+                              "setCookieJarPathResolver",
+                              JS_NewCFunction(ctx, tjs__set_cookie_jar_path_resolver, "setCookieJarPathResolver", 1),
                               JS_PROP_C_W_E);
     JS_DefinePropertyValueStr(ctx,
                               ns,
@@ -613,6 +608,7 @@ TJSRuntime *TJS_NewRuntimeInternal(bool is_worker, TJSRunOptions *options) {
     CHECK_EQ(JS_DefinePropertyValueStr(ctx, core, "isWorker", JS_NewBool(ctx, is_worker), JS_PROP_C_W_E), true);
 
     qrt->builtins.import_map_resolver = JS_UNDEFINED;
+    qrt->builtins.cookie_jar_path_resolver = JS_UNDEFINED;
     qrt->builtins.internal_message_pipe = JS_UNDEFINED;
     qrt->builtins.internal_core = core;
 
@@ -810,6 +806,8 @@ void TJS_FreeRuntime(TJSRuntime *qrt) {
     qrt->builtins.error_event_ctor = JS_UNDEFINED;
     JS_FreeValue(qrt->ctx, qrt->builtins.import_map_resolver);
     qrt->builtins.import_map_resolver = JS_UNDEFINED;
+    JS_FreeValue(qrt->ctx, qrt->builtins.cookie_jar_path_resolver);
+    qrt->builtins.cookie_jar_path_resolver = JS_UNDEFINED;
     JS_FreeValue(qrt->ctx, qrt->builtins.internal_core);
     qrt->builtins.internal_core = JS_UNDEFINED;
     JS_FreeValue(qrt->ctx, qrt->builtins.internal_message_pipe);

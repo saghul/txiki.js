@@ -4,7 +4,7 @@
 //
 // This is computed on every call, not cached: standalone tpk apps point
 // TJS_HOME at their cache directory at runtime, and lazy consumers (such as
-// localStorage) must see that value.
+// localStorage and the cookie jar) must see that value.
 //
 // User code cannot import this module — the native loader rejects user-land
 // `import 'tjs:internal/home'` calls.

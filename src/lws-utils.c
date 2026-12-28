@@ -479,6 +479,32 @@ static struct lws_vhost *tjs__create_client_vhost(TJSRuntime *qrt, const char *n
     return lws_create_vhost(qrt->lws.ctx, &vinfo);
 }
 
+/* Once resolved the path is fixed, so that every context of this runtime, and the
+ * workers which inherit it, use the same jar. */
+int tjs__lws_resolve_cookie_jar_path(TJSRuntime *qrt) {
+    JSContext *ctx = qrt->ctx;
+
+    if (qrt->lws.cookie_jar_path || JS_IsUndefined(qrt->builtins.cookie_jar_path_resolver)) {
+        return 0;
+    }
+
+    JSValue ret = JS_Call(ctx, qrt->builtins.cookie_jar_path_resolver, JS_UNDEFINED, 0, NULL);
+    if (JS_IsException(ret)) {
+        return -1;
+    }
+
+    const char *path = JS_ToCString(ctx, ret);
+    JS_FreeValue(ctx, ret);
+    if (!path) {
+        return -1;
+    }
+
+    qrt->lws.cookie_jar_path = js_strdup(ctx, path);
+    JS_FreeCString(ctx, path);
+
+    return qrt->lws.cookie_jar_path ? 0 : -1;
+}
+
 static void tjs__lws_init(TJSRuntime *qrt) {
     struct lws_context_creation_info info;
     memset(&info, 0, sizeof(info));
@@ -568,6 +594,9 @@ struct lws_context *tjs__lws_get_context(JSContext *ctx) {
     CHECK_NOT_NULL(qrt);
 
     if (!qrt->lws.ctx) {
+        if (tjs__lws_resolve_cookie_jar_path(qrt) != 0) {
+            return NULL;
+        }
         tjs__lws_init(qrt);
     }
 
