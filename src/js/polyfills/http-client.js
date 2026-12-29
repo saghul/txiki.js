@@ -3,6 +3,9 @@ const NativeHttpClient = core.HttpClient;
 
 const kMaxRedirects = 20;
 
+// Request headers which must not follow a redirect to another origin.
+const kCredentialHeaders = [ 'authorization', 'cookie', 'proxy-authorization' ];
+
 class HttpClient {
     #redirectMode = 'follow';
     #redirectCount = 0;
@@ -245,6 +248,11 @@ class HttpClient {
                             this._oncomplete?.('REDIRECT_FAILED');
 
                             return;
+                        }
+
+                        if (new URL(location).origin !== new URL(this.#url).origin) {
+                            this.#headers = this.#headers.filter(
+                                ([ name ]) => !kCredentialHeaders.includes(name.toLowerCase()));
                         }
 
                         this.#url = location;
