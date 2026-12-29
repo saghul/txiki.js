@@ -449,7 +449,8 @@ static JSValue tjs_ws_constructor(JSContext *ctx, JSValue new_target, int argc, 
     cci.path = full_path;
     cci.host = uri->host;
     cci.origin = uri->host;
-    cci.ssl_connection = use_ssl ? LCCSCF_USE_SSL : 0;
+    /* The WebSocket standard fails the connection on a redirect. */
+    cci.ssl_connection = (use_ssl ? LCCSCF_USE_SSL : 0) | LCCSCF_HTTP_NO_FOLLOW_REDIRECT;
     cci.protocol = protocols;
     /* Classic h1 Upgrade, never ws-over-h2 (RFC 8441): pin the ALPN rather
      * than depend on lws's ws default, which differs between lws versions. */
