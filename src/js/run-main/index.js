@@ -15,8 +15,6 @@ import { TpkTrailer, runTpk, appInit, appPack, appCompile } from './tpk.js';
 /**
  * Before we do anything else, create our "home" directory,
  * so other parts of the code which need it can find it.
- * Also set the cookie jar path, since it's needed when
- * initializing lws.
  */
 const TJS_HOME = getTjsHome();
 
@@ -26,7 +24,9 @@ try {
     // Ignore.
 }
 
-core.setCookieJarPath(path.join(TJS_HOME, 'cookies.txt'));
+// Resolved when lws is initialized (or a worker created) rather than now, so the
+// jar follows a TJS_HOME set at runtime, like localStorage does.
+core.setCookieJarPathResolver(() => path.join(getTjsHome(), 'cookies.txt'));
 
 /**
  * CA bundle override.

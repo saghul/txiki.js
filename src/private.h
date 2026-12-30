@@ -194,6 +194,7 @@ struct TJSRuntime {
         JSValue promise_event_ctor;
         JSValue dispatch_event_func;
         JSValue import_map_resolver;
+        JSValue cookie_jar_path_resolver;
         JSValue internal_core;
         JSValue internal_message_pipe;
         JSValue error_event_ctor;
@@ -334,6 +335,7 @@ void tjs__sab_dup(void *opaque, void *ptr);
 extern const lws_plugin_evlib_t tjs_lws_evlib;
 
 struct lws_context *tjs__lws_get_context(JSContext *ctx);
+int tjs__lws_resolve_cookie_jar_path(TJSRuntime *qrt);
 void tjs__lws_setup(void);
 void tjs__lws_init_log_cx(TJSRuntime *qrt);
 void tjs__lws_keepalive_init(TJSRuntime *qrt);

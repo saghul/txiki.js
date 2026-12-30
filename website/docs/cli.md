@@ -163,7 +163,7 @@ For programmatic control over WASI, use the [`tjs:wasi`](/docs/api/tjs-wasi) mod
 
 | Variable | Description |
 |----------|-------------|
-| `TJS_HOME` | Overrides the home/cache directory (default `~/.tjs`). Stores the HTTP cookie jar (`cookies.txt`), the cached esbuild binary (`esbuild/<version>/`), the REPL history database (`history.db`), extracted app packages (`tpk_cache/<buildId>/`), and the `localStorage` database (`localStorage.db`). |
+| `TJS_HOME` | Overrides the home/cache directory (default `~/.tjs`). Stores the HTTP cookie jar (`cookies.txt`), the cached esbuild binary (`esbuild/<version>/`), the REPL history database (`history.db`), extracted app packages (`tpk_cache/<buildId>/`), and the `localStorage` database (`localStorage.db`). A program can set it with `tjs.env.TJS_HOME` to an existing directory: `localStorage` uses the value it has when first accessed, and the cookie jar the value it has at the first request, server or worker. |
 | `TJS_CA_BUNDLE` | Path to a custom TLS CA bundle PEM file. |
 | `SSL_CERT_FILE` | Fallback path to a custom TLS CA bundle PEM file. |
 
