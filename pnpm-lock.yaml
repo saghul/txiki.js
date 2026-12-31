@@ -1684,7 +1684,7 @@ packages:
     resolution: {integrity: sha512-0yP/bIRAgcpdIg1o/XSYnVmCs3a7rtfKfhPPiKo7GFEtvF2qngWKJ80u8xN+D8o3otsrf/Ta90XiNj5WZJfFgg==, tarball: https://npm.jsr.io/~/11/@jsr/std__streams/1.1.0.tgz}
 
   '@jsr/std__tar@0.1.10':
-    resolution: {integrity: sha512-ikXNVN4gBptpqTctaF0j1El/vhxv1WVw4pMC+3TAFugCDFBe2OtG3DqeDFMkWMHvJ/JGITdk/B9O5bM0bxFdeA==, tarball: https://npm.jsr.io/~/11/@jsr/std__tar/0.1.10.tgz}
+    resolution: {integrity: sha512-ogAjMqqWPKDFJnn0c1pCpwkRl3xMFKDMCgBDrOh5YZiOJfeGstJam7z73Ylh7l89Yy8XCxSvi+e2MiuVcnHbqA==, tarball: https://npm.jsr.io/@jsr/std__tar/-/std__tar-0.1.10.tgz}
 
   '@leichtgewicht/ip-codec@2.0.5':
     resolution: {integrity: sha512-Vo+PSpZG2/fmgmiNzYK9qWRh8h/CHrwD0mo1h1DzL4yzHNSfWYujGTYsWGreD000gcgmZ7K4Ys6Tx9TxtsKdDw==}
