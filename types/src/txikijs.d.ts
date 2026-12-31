@@ -719,7 +719,7 @@ declare global {
         *
         * @category Filesystem
         */
-        type WatchEventHandler = (filename: string, event: 'change' | 'rename') => void;
+        type WatchEventHandler = (filename: string | null, event: 'change' | 'rename') => void;
 
         /**
         * @category Filesystem
