@@ -163,7 +163,9 @@ static void uv__fs_event_cb(uv_fs_event_t *handle, const char *filename, int eve
     }
 
     JSValue args[2] = {
-        JS_NewString(ctx, filename),
+        // libuv passes a NULL filename when the change buffer overflows (Windows);
+        // deliver `null` to mean "something changed, rescan".
+        filename ? JS_NewString(ctx, filename) : JS_NULL,
         event,
     };
 
