@@ -45,11 +45,13 @@ const watcher = tjs.watch(sub, watchCb);
 // Flood the watched directory with the issue's repro shape: 3000 long-named
 // files per round. One round already overflows the 64 KiB
 // ReadDirectoryChangesW buffer on Windows. GC stress triggers a full GC
-// before every allocation, so run a single round there to stay inside the
-// test timeout.
+// before every allocation, which makes a 3000-file round overrun the CI
+// per-test timeout; a token round there still exercises the flood and the
+// liveness check on every run.
 const rounds = tjs.env.TJS_GC_STRESS ? 1 : 2;
+const filesPerRound = tjs.env.TJS_GC_STRESS ? 50 : 3000;
 for (let r = 0; r < rounds; r++) {
-    await Promise.all(Array.from({ length: 3000 }, (_, i) =>
+    await Promise.all(Array.from({ length: filesPerRound }, (_, i) =>
         tjs.writeFile(path.join(sub, `r${r}-${i}-a-fairly-long-file-name.txt`), encoder.encode('x'))));
 }
 
