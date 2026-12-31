@@ -8,6 +8,12 @@ import path from 'tjs:path';
 //
 // The crash path itself is Windows-only; on other platforms the flood simply
 // produces ordinary events and this test must still pass.
+//
+// The watcher watches the flooded directory itself, not its parent: libuv's
+// Linux (inotify) backend ignores UV_FS_EVENT_RECURSIVE, so a watcher on the
+// parent would never see events under sub/ there. Watching the flooded
+// directory directly behaves the same on every backend, and on Windows the
+// long-named files written into it still overflow its notification buffer.
 
 const encoder = new TextEncoder();
 const eventTypes = [ 'change', 'rename' ];
@@ -34,12 +40,13 @@ const tmpDir = await tjs.makeTempDir('test-fswatch-overflow-XXXXXX');
 const sub = path.join(tmpDir, 'sub');
 await tjs.makeDir(sub);
 
-const watcher = tjs.watch(tmpDir, watchCb);
+const watcher = tjs.watch(sub, watchCb);
 
-// Flood sub/ with the issue's repro shape: 3000 long-named files per round.
-// One round already overflows the 64 KiB recursive ReadDirectoryChangesW
-// buffer on Windows. GC stress triggers a full GC before every allocation,
-// so run a single round there to stay inside the test timeout.
+// Flood the watched directory with the issue's repro shape: 3000 long-named
+// files per round. One round already overflows the 64 KiB
+// ReadDirectoryChangesW buffer on Windows. GC stress triggers a full GC
+// before every allocation, so run a single round there to stay inside the
+// test timeout.
 const rounds = tjs.env.TJS_GC_STRESS ? 1 : 2;
 for (let r = 0; r < rounds; r++) {
     await Promise.all(Array.from({ length: 3000 }, (_, i) =>
