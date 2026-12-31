@@ -36,11 +36,26 @@ await tjs.makeDir(sub);
 
 const watcher = tjs.watch(tmpDir, watchCb);
 
-// Flood sub/ with the issue's repro shape: 3000 long-named files per round,
-// enough volume to overflow the Windows notification buffer.
-for (let r = 0; r < 5; r++) {
+// Flood sub/ with the issue's repro shape: 3000 long-named files per round.
+// One round already overflows the 64 KiB recursive ReadDirectoryChangesW
+// buffer on Windows. GC stress triggers a full GC before every allocation,
+// so run a single round there to stay inside the test timeout.
+const rounds = tjs.env.TJS_GC_STRESS ? 1 : 2;
+for (let r = 0; r < rounds; r++) {
     await Promise.all(Array.from({ length: 3000 }, (_, i) =>
         tjs.writeFile(path.join(sub, `r${r}-${i}-a-fairly-long-file-name.txt`), encoder.encode('x'))));
+}
+
+// Drain the flood's events: wait until the count has been stable for a
+// while, so the liveness check below cannot be satisfied by events queued
+// during the flood. (On Linux the inotify queue can also overflow under a
+// flood and drop events, so draining first is what makes the check
+// platform-independent.)
+const quiesceDeadline = Date.now() + 60_000;
+let last = -1;
+while (eventCount !== last && Date.now() < quiesceDeadline) {
+    last = eventCount;
+    await sleep(500);
 }
 
 // The watcher must still be alive after the flood: one more write has to
