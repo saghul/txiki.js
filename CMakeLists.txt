@@ -34,8 +34,8 @@ else()
     endif()
 endif()
 
-set(TJS__VERSION_MAJOR 26)
-set(TJS__VERSION_MINOR 11)
+set(TJS__VERSION_MAJOR 27)
+set(TJS__VERSION_MINOR 1)
 set(TJS__VERSION_PATCH 0)
 set(TJS__VERSION_SUFFIX "")
 configure_file(
