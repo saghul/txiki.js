@@ -1089,6 +1089,114 @@ static const mbedtls_ecp_group_id curve_to_group_id[] = {
 static const int curve_byte_sizes[] = { 32, 48, 66 };
 /* clang-format on */
 
+/* PKCS#8 private-key export.
+ *
+ * mbedtls_pk_write_key_der() writes SEC1 (EC) or PKCS#1 (RSA) by design,
+ * but exportKey('pkcs8') must return a PrivateKeyInfo envelope. All internal
+ * consumers re-parse stored DER with mbedtls_pk_parse_key(), which accepts
+ * both forms, so the envelope can wrap the stored key data itself. */
+
+/* DER length encoding: short form below 128, long form otherwise.
+ * Returns the number of length bytes written, or -1 if len is too large. */
+static int tjs__der_write_length(uint8_t *buf, size_t len) {
+    if (len < 0x80) {
+        buf[0] = (uint8_t) len;
+        return 1;
+    }
+
+    size_t nbytes = 0;
+    for (size_t t = len; t; t >>= 8) {
+        nbytes++;
+    }
+    if (nbytes > 4) {
+        return -1;
+    }
+
+    buf[0] = (uint8_t) (0x80 | nbytes);
+    for (size_t i = 0; i < nbytes; i++) {
+        buf[1 + i] = (uint8_t) ((len >> (8 * (nbytes - 1 - i))) & 0xff);
+    }
+    return (int) (1 + nbytes);
+}
+
+/* Wrap the private-key DER at the end of `buf` (SEC1 for EC, PKCS#1 for
+ * RSA) in a PKCS#8 PrivateKeyInfo envelope. mbedtls writes key DER from the
+ * end of the buffer, so the envelope prefix is written backwards into the
+ * headroom in front of it. `alg_id` is the AlgorithmIdentifier content: the
+ * key-type OID TLV followed by the curve OID TLV (EC) or NULL (RSA).
+ * The caller must leave at least 48 bytes of headroom.
+ * Returns the wrapped length, or a negative value on failure. */
+static int tjs__wrap_pkcs8(uint8_t *buf, size_t buf_size, size_t inner_len, const uint8_t *alg_id, size_t alg_id_len) {
+    uint8_t *inner = buf + buf_size - inner_len;
+    uint8_t *p = inner;
+    uint8_t len_buf[5];
+    int n;
+
+    CHECK(inner - buf >= 48);
+
+    /* privateKey: OCTET STRING(inner) */
+    n = tjs__der_write_length(len_buf, inner_len);
+    if (n < 0) {
+        return -1;
+    }
+    p -= n;
+    memcpy(p, len_buf, (size_t) n);
+    *--p = 0x04;
+
+    /* privateKeyAlgorithm: AlgorithmIdentifier SEQUENCE(alg_id) */
+    n = tjs__der_write_length(len_buf, alg_id_len);
+    if (n < 0) {
+        return -1;
+    }
+    p -= alg_id_len;
+    memcpy(p, alg_id, alg_id_len);
+    p -= n;
+    memcpy(p, len_buf, (size_t) n);
+    *--p = 0x30;
+
+    /* version: INTEGER 0 */
+    p -= 3;
+    p[0] = 0x02;
+    p[1] = 0x01;
+    p[2] = 0x00;
+
+    /* PrivateKeyInfo SEQUENCE */
+    size_t total = (size_t) (buf + buf_size - p);
+    n = tjs__der_write_length(len_buf, total);
+    if (n < 0) {
+        return -1;
+    }
+    p -= n;
+    memcpy(p, len_buf, (size_t) n);
+    *--p = 0x30;
+
+    return (int) (buf_size - (size_t) (p - buf));
+}
+
+/* clang-format off */
+/* PKCS#8 AlgorithmIdentifier content for EC private keys: the curve OID,
+ * indexed by curve, appended after the ecPublicKey OID TLV. */
+static const uint8_t ec_public_key_oid[] = {
+    0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, /* 1.2.840.10045.2.1 */
+};
+
+static const struct {
+    uint8_t data[10];
+    size_t len;
+} ec_pkcs8_curve_oid[] = {
+    [CURVE_P256] = { { 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07 }, 10 }, /* prime256v1 */
+    [CURVE_P384] = { { 0x06, 0x05, 0x2b, 0x81, 0x04, 0x00, 0x22 }, 7 }, /* secp384r1 */
+    [CURVE_P521] = { { 0x06, 0x05, 0x2b, 0x81, 0x04, 0x00, 0x23 }, 7 }, /* secp521r1 */
+};
+
+/* PKCS#8 AlgorithmIdentifier content for RSA private keys:
+ * the rsaEncryption OID (1.2.840.113549.1.1.1) plus NULL parameters. */
+static const uint8_t rsa_pkcs8_alg_id[] = {
+    0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01,
+    0x05, 0x00,
+};
+/* clang-format on */
+
 /* EC key generation (shared by ECDSA and ECDH). */
 
 typedef struct {
@@ -1769,6 +1877,14 @@ static void tjs__rsa_generate_key_work_cb(uv_work_t *req) {
             ret = len;
             goto cleanup;
         }
+
+        int wrapped = tjs__wrap_pkcs8(buf, buf_size, (size_t) len, rsa_pkcs8_alg_id, sizeof(rsa_pkcs8_alg_id));
+        if (wrapped < 0) {
+            tjs__free(buf);
+            ret = -1;
+            goto cleanup;
+        }
+        len = wrapped;
 
         rr->privkey_der = tjs__malloc(len);
         if (!rr->privkey_der) {
@@ -2703,6 +2819,16 @@ static JSValue tjs_webcrypto_ec_key_to_der(JSContext *ctx, JSValue this_val, int
     int len;
     if (is_private) {
         len = mbedtls_pk_write_key_der(&pk, buf, buf_size);
+        if (len > 0) {
+            uint8_t alg_id[sizeof(ec_public_key_oid) + 10];
+            memcpy(alg_id, ec_public_key_oid, sizeof(ec_public_key_oid));
+            memcpy(alg_id + sizeof(ec_public_key_oid), ec_pkcs8_curve_oid[curve].data, ec_pkcs8_curve_oid[curve].len);
+            len = tjs__wrap_pkcs8(buf,
+                                  buf_size,
+                                  (size_t) len,
+                                  alg_id,
+                                  sizeof(ec_public_key_oid) + ec_pkcs8_curve_oid[curve].len);
+        }
     } else {
         len = mbedtls_pk_write_pubkey_der(&pk, buf, buf_size);
     }
@@ -2987,6 +3113,9 @@ static JSValue tjs_webcrypto_rsa_import_jwk(JSContext *ctx, JSValue this_val, in
     int len;
     if (is_private) {
         len = mbedtls_pk_write_key_der(&pk, buf, buf_size);
+        if (len > 0) {
+            len = tjs__wrap_pkcs8(buf, buf_size, (size_t) len, rsa_pkcs8_alg_id, sizeof(rsa_pkcs8_alg_id));
+        }
     } else {
         len = mbedtls_pk_write_pubkey_der(&pk, buf, buf_size);
     }
