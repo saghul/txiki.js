@@ -1,0 +1,62 @@
+server: h1: allow a client half-close while answering a request
+
+When an HTTP/1.1 client half-closes (sends FIN) after its full request
+before the server finishes answering, rops_rx_h1() closes the connection
+immediately and drops the response (txiki.js#1207).
+
+Keep the connection open when a server h1 connection receives a
+zero-length read while in LRS_DOING_TRANSACTION, LRS_ISSUING_FILE, or
+LRS_AWAITING_FILE_READ (excluding SSE streams, which read only to detect
+peer close): set seen_zero_length_recv so
+lws_http_transaction_completed() closes once the response finishes, and
+turn POLLIN off in both rops_rx_h1() and rops_rx_policy_h1() so a
+level-triggered EOF does not spin while POLLOUT drains the response.
+
+Not upstream.  txiki.js#1207.
+
+---
+diff --git a/lib/sansio/h1/ops-h1.c b/lib/sansio/h1/ops-h1.c
+--- a/lib/sansio/h1/ops-h1.c
++++ b/lib/sansio/h1/ops-h1.c
+@@ -684,6 +684,23 @@
+ 		    (wsi->ws->rx_draining_ext || wsi->ws->tx_draining_ext))
+ 			return LWS_HPI_RET_HANDLED;
+ #endif
++		/*
++		 * A server h1 transaction that has already received its request
++		 * (and is not an SSE stream, which reads only to detect peer
++		 * close) keeps going on a client half-close (FIN): record the
++		 * EOF so lws_http_transaction_completed() closes once the
++		 * response finishes, and stop reading to avoid spinning on EOF.
++		 */
++		if (lwsi_role_h1(wsi) && !wsi->http_carries_sse &&
++		    (lwsi_state(wsi) == LRS_DOING_TRANSACTION ||
++		     lwsi_state(wsi) == LRS_ISSUING_FILE ||
++		     lwsi_state(wsi) == LRS_AWAITING_FILE_READ)) {
++			wsi->seen_zero_length_recv = 1;
++			if (lws_io_want_read(wsi, 0))
++				return LWS_HPI_RET_PLEASE_CLOSE_ME;
++
++			return LWS_HPI_RET_HANDLED;
++		}
+ 		/* normally, we respond to close by logically closing our side */
+ 		return LWS_HPI_RET_PLEASE_CLOSE_ME;
+ 	}
+@@ -895,6 +912,17 @@
+ 		if (lwsi_flushing_to_close(wsi))
+ 			return LWS_RXPOL_PUMP;
+ 
++		/*
++		 * Keep POLLIN off after a half-close was parked while answering,
++		 * so the loop does not spin on EOF while the response drains.
++		 */
++		if (wsi->seen_zero_length_recv) {
++			if (lws_io_want_read(wsi, 0))
++				return LWS_RXPOL_CLOSE;
++
++			return LWS_RXPOL_ROLE;
++		}
++
+ 		if (lwsi_state(wsi) == LRS_TXN_COMPLETED ||
+ 		    lwsi_state(wsi) == LRS_TXN_COMPLETING) {
+ 			/*
