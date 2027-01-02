@@ -469,29 +469,8 @@ static bool httpclient_conn_reusable(struct lws *wsi) {
 }
 
 
-typedef struct {
-    struct lws *wsi;
-    TJSHttpClient *h;
-} TJSHttpHdrCtx;
-
-static void custom_header_foreach_cb(const char *name, int nlen, void *opaque) {
-    TJSHttpHdrCtx *hctx = opaque;
-
-    int total_len = lws_hdr_custom_length(hctx->wsi, name, nlen);
-    if (total_len < 0) {
-        return;
-    }
-
-    size_t buf_size = (size_t) total_len + 1;
-    char *val = js_malloc(hctx->h->ctx, buf_size);
-    if (!val) {
-        return;
-    }
-
-    if (lws_hdr_custom_copy(hctx->wsi, val, (int) buf_size, name, nlen) < 0) {
-        js_free(hctx->h->ctx, val);
-        return;
-    }
+static void custom_header_foreach_cb(const char *name, int nlen, const char *value, int vlen, void *opaque) {
+    TJSHttpClient *h = opaque;
 
     /* Strip trailing colon from name. */
     int name_len = nlen;
@@ -500,11 +479,9 @@ static void custom_header_foreach_cb(const char *name, int nlen, void *opaque) {
     }
 
     JSValue args[2];
-    args[0] = JS_NewStringLen(hctx->h->ctx, name, name_len);
-    args[1] = JS_NewString(hctx->h->ctx, val);
-    maybe_invoke_callback(hctx->h, HC_CALLBACK_HEADER, 2, args);
-
-    js_free(hctx->h->ctx, val);
+    args[0] = JS_NewStringLen(h->ctx, name, name_len);
+    args[1] = JS_NewStringLen(h->ctx, value, vlen);
+    maybe_invoke_callback(h, HC_CALLBACK_HEADER, 2, args);
 }
 
 /* lws joins repeated Set-Cookie headers with ';', which can't be split back
@@ -584,8 +561,7 @@ static void fire_response_headers(TJSHttpClient *h, struct lws *wsi) {
     }
 
     /* Iterate custom headers. */
-    TJSHttpHdrCtx hctx = { .wsi = wsi, .h = h };
-    lws_hdr_custom_name_foreach(wsi, custom_header_foreach_cb, &hctx);
+    lws_hdr_custom_foreach(wsi, custom_header_foreach_cb, h);
 }
 
 /* Check whether the user already set a given request header (case-insensitive). */
