@@ -1,0 +1,89 @@
+http: add lws_hdr_custom_foreach() to walk custom headers with their values
+
+lws_hdr_custom_name_foreach() passes only the name of each custom header,
+and lws_hdr_custom_length() / lws_hdr_custom_copy() look a value up by name
+and stop at the first match.  When a peer repeats a header lws has no token
+for, every value is stored, but an application can only read the first one.
+
+Add a walk that hands the callback the value stored with each name.  The
+existing functions are unchanged.
+
+Not an upstream backport: the v5.1-stable pin (ded49e2fe) and main
+(e63a26b26) have no way to reach the later values.
+
+---
+diff --git a/include/libwebsockets/lws-http.h b/include/libwebsockets/lws-http.h
+index bdba829..039d3dc 100644
+--- a/include/libwebsockets/lws-http.h
++++ b/include/libwebsockets/lws-http.h
+@@ -608,6 +608,29 @@ typedef void (*lws_hdr_custom_fe_cb_t)(const char *name, int nlen, void *opaque)
+ LWS_VISIBLE LWS_EXTERN int
+ lws_hdr_custom_name_foreach(struct lws *wsi, lws_hdr_custom_fe_cb_t cb, void *opaque);
+ 
++typedef void (*lws_hdr_custom_nv_fe_cb_t)(const char *name, int nlen,
++					  const char *value, int vlen,
++					  void *opaque);
++/**
++ * lws_hdr_custom_foreach() - Iterate the custom headers with their values
++ *
++ * \param wsi: websocket connection
++ * \param cb: callback for each custom header
++ * \param opaque: ignored by lws except to pass to callback
++ *
++ * Like lws_hdr_custom_name_foreach(), but the callback also gets the value.
++ * A header that was sent several times is reported once for each of its values,
++ * in the order they came; lws_hdr_custom_copy() can only find the first.
++ *
++ * Neither name (which includes the terminating :) nor value is NUL-terminated,
++ * and both are only valid during the callback.
++ *
++ * This api returns -1 on error else 0. Lws must be built with
++ * LWS_WITH_CUSTOM_HEADERS (on by default) to use this api.
++ */
++LWS_VISIBLE LWS_EXTERN int
++lws_hdr_custom_foreach(struct lws *wsi, lws_hdr_custom_nv_fe_cb_t cb, void *opaque);
++
+ /**
+  * lws_get_urlarg_by_name_safe() - get copy and return length of y for x=y urlargs
+  *
+diff --git a/lib/sansio/http/parsers.c b/lib/sansio/http/parsers.c
+index 6b3bff8..5012d01 100644
+--- a/lib/sansio/http/parsers.c
++++ b/lib/sansio/http/parsers.c
+@@ -940,6 +940,36 @@ lws_hdr_custom_name_foreach(struct lws *wsi, lws_hdr_custom_fe_cb_t cb,
+ 
+ 	return 0;
+ }
++
++int
++lws_hdr_custom_foreach(struct lws *wsi, lws_hdr_custom_nv_fe_cb_t cb,
++		       void *custom)
++{
++	ah_data_idx_t ll;
++	const char *name;
++	int nlen, vlen;
++
++	if (!wsi->stream.ah)
++		return -1;
++
++	ll = wsi->stream.ah->unk_ll_head;
++
++	while (ll) {
++		if (ll + UHO_NAME >= wsi->stream.ah->data_length)
++			return -1;
++
++		name = &wsi->stream.ah->data[ll + UHO_NAME];
++		nlen = lws_ser_ru16be((uint8_t *)&wsi->stream.ah->data[ll + UHO_NLEN]);
++		vlen = lws_ser_ru16be((uint8_t *)&wsi->stream.ah->data[ll + UHO_VLEN]);
++
++		/* the value is stored right after the name */
++		cb(name, nlen, name + nlen, vlen, custom);
++
++		ll = lws_ser_ru32be((uint8_t *)&wsi->stream.ah->data[ll + UHO_LL]);
++	}
++
++	return 0;
++}
+ #endif
+ 
+ char *lws_hdr_simple_ptr(struct lws *wsi, enum lws_token_indexes h)

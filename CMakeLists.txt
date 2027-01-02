@@ -567,6 +567,9 @@ set(LWS_MBEDTLS_INCLUDE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/deps/mbedtls/include" 
 #     before its answer ended (an aborted fetch on a pooled connection) was
 #     never reset, so the server went on sending its answer; it now gets
 #     RST_STREAM(CANCEL), the client side of upstream 35c77bb96b.
+#   - lws-hdr-custom-foreach.patch: a custom header can only be looked up by
+#     name, which always finds its first value, so the other values of a
+#     repeated one were out of reach; adds a walk that passes each value.
 tjs_apply_patches("${CMAKE_CURRENT_SOURCE_DIR}/deps/libwebsockets" "lws-")
 
 add_subdirectory(deps/libwebsockets EXCLUDE_FROM_ALL)

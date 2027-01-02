@@ -390,37 +390,21 @@ static void tjs_http_end_body_stream(TJSHttpServer *s, TJSHttpRequest *req, bool
 
 typedef struct {
     JSContext *ctx;
-    struct lws *wsi;
     JSValue arr;
     uint32_t idx;
 } TJSHeaderCollectCtx;
 
-static void tjs_http_custom_header_cb(const char *name, int nlen, void *opaque) {
+static void tjs_http_custom_header_cb(const char *name, int nlen, const char *value, int vlen, void *opaque) {
     TJSHeaderCollectCtx *hctx = (TJSHeaderCollectCtx *) opaque;
 
-    int total_len = lws_hdr_custom_length(hctx->wsi, name, nlen);
-    if (total_len < 0) {
-        return;
+    /* name includes trailing ':', strip it. */
+    int name_len = nlen;
+    if (name_len > 0 && name[name_len - 1] == ':') {
+        name_len--;
     }
 
-    size_t buf_size = (size_t) total_len + 1;
-    char *val = js_malloc(hctx->ctx, buf_size);
-    if (!val) {
-        return;
-    }
-
-    int vlen = lws_hdr_custom_copy(hctx->wsi, val, (int) buf_size, name, nlen);
-    if (vlen >= 0) {
-        /* name includes trailing ':', strip it. */
-        int name_len = nlen;
-        if (name_len > 0 && name[name_len - 1] == ':') {
-            name_len--;
-        }
-        JS_SetPropertyUint32(hctx->ctx, hctx->arr, hctx->idx++, JS_NewStringLen(hctx->ctx, name, name_len));
-        JS_SetPropertyUint32(hctx->ctx, hctx->arr, hctx->idx++, JS_NewStringLen(hctx->ctx, val, vlen));
-    }
-
-    js_free(hctx->ctx, val);
+    JS_SetPropertyUint32(hctx->ctx, hctx->arr, hctx->idx++, JS_NewStringLen(hctx->ctx, name, name_len));
+    JS_SetPropertyUint32(hctx->ctx, hctx->arr, hctx->idx++, JS_NewStringLen(hctx->ctx, value, vlen));
 }
 
 static JSValue tjs_http_collect_headers(JSContext *ctx, struct lws *wsi) {
@@ -458,8 +442,8 @@ static JSValue tjs_http_collect_headers(JSContext *ctx, struct lws *wsi) {
     }
 
     /* Collect custom (unknown) headers. */
-    TJSHeaderCollectCtx hctx = { .ctx = ctx, .wsi = wsi, .arr = arr, .idx = idx };
-    lws_hdr_custom_name_foreach(wsi, tjs_http_custom_header_cb, &hctx);
+    TJSHeaderCollectCtx hctx = { .ctx = ctx, .arr = arr, .idx = idx };
+    lws_hdr_custom_foreach(wsi, tjs_http_custom_header_cb, &hctx);
     return arr;
 }
 
